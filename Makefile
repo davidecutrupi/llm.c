@@ -17,8 +17,8 @@ FORCE_NVCC_O ?= 3
 # NVCC flags
 # -t=0 is short for --threads, 0 = number of CPUs on the machine
 NVCC_FLAGS = --threads=0 -t=0 --use_fast_math -std=c++17 -O$(FORCE_NVCC_O)
-# P05 forward LayerNorm policy; set to 0 for the shared-memory baseline.
-LAYERNORM_P05 ?= 1
+# P05 forward LayerNorm policy. (0, default, for the shared-memory baseline).
+LAYERNORM_P05 ?= 0
 ifneq ($(filter $(LAYERNORM_P05),0 1),$(LAYERNORM_P05))
   $(error LAYERNORM_P05 must be 0 or 1)
 endif
