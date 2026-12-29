@@ -17,6 +17,12 @@ FORCE_NVCC_O ?= 3
 # NVCC flags
 # -t=0 is short for --threads, 0 = number of CPUs on the machine
 NVCC_FLAGS = --threads=0 -t=0 --use_fast_math -std=c++17 -O$(FORCE_NVCC_O)
+# P05 forward LayerNorm policy; set to 0 for the shared-memory baseline.
+LAYERNORM_P05 ?= 1
+ifneq ($(filter $(LAYERNORM_P05),0 1),$(LAYERNORM_P05))
+  $(error LAYERNORM_P05 must be 0 or 1)
+endif
+NVCC_FLAGS += -DLLMC_LAYERNORM_P05=$(LAYERNORM_P05)
 NVCC_LDFLAGS = -lcublas -lcublasLt
 NVCC_INCLUDES =
 NVCC_LDLIBS =
@@ -244,7 +250,7 @@ else
 endif
 
 # PHONY means these targets will always be executed
-.PHONY: all train_gpt2 test_gpt2 train_gpt2cu test_gpt2cu train_gpt2fp32cu test_gpt2fp32cu profile_gpt2cu
+.PHONY: all train_gpt2 test_gpt2 train_gpt2cu test_gpt2cu train_gpt2fp32cu test_gpt2fp32cu profile_gpt2cu layernorm_p05 test_matmul_autotune
 
 # Add targets
 TARGETS = train_gpt2 test_gpt2
@@ -285,6 +291,11 @@ test_gpt2fp32cu: test_gpt2_fp32.cu
 profile_gpt2cu: profile_gpt2.cu $(NVCC_CUDNN)
 	$(NVCC) $(NVCC_FLAGS) $(PFLAGS) -lineinfo $^ $(NVCC_LDFLAGS) $(NVCC_INCLUDES) $(NVCC_LDLIBS)  $(CUDA_OUTPUT_FILE)
 
+# Standalone correctness checks and timings of the production LayerNorm launchers.
+layernorm_p05: dev/cuda/layernorm_p05.cu
+	$(NVCC) $(NVCC_FLAGS) $(PFLAGS) -lineinfo $< -o $@
+
 clean:
 	$(REMOVE_FILES) $(TARGETS)
+	$(REMOVE_FILES) layernorm_p05 profile_gpt2cu test_matmul_autotune
 	$(REMOVE_BUILD_OBJECT_FILES)

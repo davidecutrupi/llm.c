@@ -14,6 +14,11 @@ E.g., the layernorms are connected to the residuals so we += in layernorm backwa
 #include "cuda_common.h"
 #include "cuda_utils.cuh"
 
+// Set to 0 to reproduce the original launchers for an A/B comparison.
+#ifndef LLMC_LAYERNORM_P05
+#define LLMC_LAYERNORM_P05 1
+#endif
+
 // ----------------------------------------------------------------------------
 // CUDA kernels
 
@@ -162,7 +167,7 @@ __global__ void fused_residual_forward_kernel5(floatX* residual, floatX* normed,
     __syncthreads();
 
     int idx = blockIdx.x * blockDim.y + threadIdx.y;
-    if(idx > N) return;
+    if(idx >= N) return;
 
     // adjust pointers to current token
     residual += C * idx;
@@ -427,6 +432,94 @@ __global__ void __launch_bounds__(512, 2) // todo - any warnings on Turing with 
 }
 
 // ----------------------------------------------------------------------------
+// Register-resident forward for the small channel counts used by GPT-2 124M/350M.
+// Keep the same vector traversal, FP32 reductions and rounded residual as kernel6/5.
+// Every warp owns a row, so no shared memory or block-wide barrier is required.
+template<int C, bool Fused>
+__global__ void layernorm_forward_register_kernel(floatX* out, floatX* residual,
+        float* mean, float* rstd, const floatX* inp, const floatX* inp2,
+        const floatX* weight, const floatX* bias, int N) {
+    constexpr int Packs = C / (WARP_SIZE * x128::size);
+    static_assert(C % (WARP_SIZE * x128::size) == 0, "Whole vector packs required");
+    const int row = blockIdx.x * (blockDim.x / WARP_SIZE) + threadIdx.x / WARP_SIZE;
+    if (row >= N) return;  // uniform across the warp
+    const int lane = threadIdx.x % WARP_SIZE;
+    const size_t base = (size_t)row * C;
+    x128 values[Packs];
+    float sum = 0.f;
+    #pragma unroll
+    for (int p = 0; p < Packs; ++p) {
+        const int c = (p * WARP_SIZE + lane) * x128::size;
+        values[p] = load128cs(inp + base + c);
+        if constexpr (Fused) {
+            const x128 other = load128cs(inp2 + base + c);
+            #pragma unroll
+            for (int k = 0; k < x128::size; ++k) {
+                values[p][k] = (floatX)((float)values[p][k] + (float)other[k]);
+            }
+            store128cs(residual + base + c, values[p]);
+        }
+        #pragma unroll
+        for (int k = 0; k < x128::size; ++k) sum += (float)values[p][k];
+    }
+    const float m = warpReduceSum(sum) / C;
+    float variance = 0.f;
+    #pragma unroll
+    for (int p = 0; p < Packs; ++p) {
+        #pragma unroll
+        for (int k = 0; k < x128::size; ++k) {
+            const float d = (float)values[p][k] - m;
+            variance += d * d;
+        }
+    }
+    const float s = rsqrtf(warpReduceSum(variance) / C + 1e-5f);
+    #pragma unroll
+    for (int p = 0; p < Packs; ++p) {
+        const int c = (p * WARP_SIZE + lane) * x128::size;
+        const x128 w = load128(weight + c);
+        const x128 b = load128(bias + c);
+        x128 result;
+        #pragma unroll
+        for (int k = 0; k < x128::size; ++k) {
+            const float normalized = s * ((float)values[p][k] - m);
+            result[k] = (floatX)(normalized * (float)w[k] + (float)b[k]);
+        }
+        store128cs(out + base + c, result);
+    }
+    if (lane == 0) {
+        if (mean) mean[row] = m;
+        if (rstd) rstd[row] = s;
+    }
+}
+
+template<bool Fused>
+bool layernorm_try_register_forward(floatX* out, floatX* residual, float* mean, float* rstd,
+        const floatX* inp, const floatX* inp2, const floatX* weight, const floatX* bias,
+        int N, int C, cudaStream_t stream) {
+#if LLMC_LAYERNORM_P05
+    // Restrict the initial policy to the target architectures. These are candidate
+    // configurations, not an assertion of a measured speedup on every shape.
+    const bool turing = deviceProp.major == 7 && deviceProp.minor == 5;
+    const bool ampere = deviceProp.major == 8 && deviceProp.minor == 0;
+    if (!(turing || ampere) || (C != 768 && C != 1024)) return false;
+    if (((uintptr_t)out | (uintptr_t)inp | (uintptr_t)weight | (uintptr_t)bias |
+         (uintptr_t)residual | (uintptr_t)inp2) % 16 != 0) return false;
+    const int threads = turing ? 128 : 256;
+    const int blocks = CEIL_DIV(N, threads / WARP_SIZE);
+    if (C == 768) {
+        layernorm_forward_register_kernel<768, Fused><<<blocks, threads, 0, stream>>>(
+            out, residual, mean, rstd, inp, inp2, weight, bias, N);
+    } else {
+        layernorm_forward_register_kernel<1024, Fused><<<blocks, threads, 0, stream>>>(
+            out, residual, mean, rstd, inp, inp2, weight, bias, N);
+    }
+    cudaCheck(cudaGetLastError());
+    return true;
+#else
+    return false;
+#endif
+}
+
 // kernel launchers
 
 // similar to `fused_residual_forward5`
@@ -434,6 +527,8 @@ void layernorm_forward(floatX* out, float* mean, float* rstd,
                        floatX* inp, const floatX* weight, const floatX* bias,
                        int B, int T, int C, cudaStream_t stream) {
     NVTX_RANGE_FN();
+    if (layernorm_try_register_forward<false>(out, nullptr, mean, rstd, inp, nullptr,
+                                               weight, bias, B * T, C, stream)) return;
     const int block_size = 256;
     int block_y = block_size / WARP_SIZE;
     const int N = B * T;
@@ -468,6 +563,8 @@ void fused_residual_forward5(floatX* residual, floatX* normed, float* mean, floa
                              const floatX* inp1, const floatX* inp2,
                              const floatX* weight, const floatX* bias,
                              int N, int C, cudaStream_t stream) {
+    if (layernorm_try_register_forward<true>(normed, residual, mean, rstd, inp1, inp2,
+                                              weight, bias, N, C, stream)) return;
     const int block_size = 256;
     int block_y = block_size / WARP_SIZE;
     const int grid_size = CEIL_DIV(N, block_y);

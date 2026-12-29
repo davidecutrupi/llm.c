@@ -24,7 +24,9 @@ can_profile = len([l for l in options.splitlines() if "NVreg_RestrictProfilingTo
 # record metrics
 # --full and --import-source are entirely superfluous for this script, but you might want to
 # manually inspect `profile.ncu-rep`, so we keep it here
-cmd = [NCU, "--set", "full", "--import-source", "yes", "-o", "profile", "-f", "./profile_gpt2cu"]
+cmd = [NCU, "--set", "full", "--import-source", "yes", "--profile-from-start", "off",
+       "-o", "profile", "-f", "./profile_gpt2cu", "--mode", "train",
+       "--batch", "4", "--seq", "256", "--warmup", "1", "--steps", "1"]
 # do we need to run under sudo
 if not can_profile:
     print("NVreg_RestrictProfilingToAdminUsers=1, running with sudo")
@@ -50,7 +52,8 @@ reader = csv.reader(result.splitlines(keepends=True))
 # model config
 CLS_START = -1
 CLS_NUM = 6
-N_LAYERS = 12
+# The harness now profiles the entire model; do not extrapolate one layer to twelve.
+N_LAYERS = 1
 
 summaries = defaultdict(lambda: 0.0)
 counts = defaultdict(lambda: 0)
