@@ -1171,6 +1171,7 @@ void gpt2_free(GPT2 *model) {
 // common init & free code for all of train/test/profile
 
 void common_start(bool override_enable_tf32 = true, bool print_device_info = true) {
+    gemm_autotune_reset();
 
     // get CUDA device infos
     cudaCheck(cudaGetDeviceProperties(&deviceProp, multi_gpu_config.local_device_idx));
@@ -1197,6 +1198,7 @@ void common_start(bool override_enable_tf32 = true, bool print_device_info = tru
 }
 
 void common_free(GPT2 &model) {
+    gemm_autotune_reset();
     cudaCheck(cudaStreamDestroy(main_stream));
     cudaCheck(cudaFree(cublaslt_workspace));
     cublasCheck(cublasLtDestroy(cublaslt_handle));

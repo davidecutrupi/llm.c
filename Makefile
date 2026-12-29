@@ -23,6 +23,13 @@ ifneq ($(filter $(LAYERNORM_P05),0 1),$(LAYERNORM_P05))
   $(error LAYERNORM_P05 must be 0 or 1)
 endif
 NVCC_FLAGS += -DLLMC_LAYERNORM_P05=$(LAYERNORM_P05)
+# Optional measured cuBLASLt algorithm selection.
+GEMM_AUTOTUNE ?= 0
+ifneq ($(filter $(GEMM_AUTOTUNE),0 1),$(GEMM_AUTOTUNE))
+  $(error GEMM_AUTOTUNE must be 0 or 1)
+endif
+CUBLASLT_WORKSPACE_MB ?= 32
+NVCC_FLAGS += -DLLMC_GEMM_AUTOTUNE=$(GEMM_AUTOTUNE) -DLLMC_CUBLASLT_WORKSPACE_MB=$(CUBLASLT_WORKSPACE_MB)
 NVCC_LDFLAGS = -lcublas -lcublasLt
 NVCC_INCLUDES =
 NVCC_LDLIBS =
@@ -294,6 +301,9 @@ profile_gpt2cu: profile_gpt2.cu $(NVCC_CUDNN)
 # Standalone correctness checks and timings of the production LayerNorm launchers.
 layernorm_p05: dev/cuda/layernorm_p05.cu
 	$(NVCC) $(NVCC_FLAGS) $(PFLAGS) -lineinfo $< -o $@
+
+test_matmul_autotune: dev/cuda/test_matmul_autotune.cu
+	$(NVCC) $(NVCC_FLAGS) $(PFLAGS) -lineinfo $< -lcublas -lcublasLt -o $@
 
 clean:
 	$(REMOVE_FILES) $(TARGETS)

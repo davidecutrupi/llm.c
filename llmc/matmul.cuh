@@ -7,6 +7,7 @@ Matrix Multiplication, with help from cuBLASLt
 #include "cuda_common.h"
 #include "cuda_utils.cuh"
 #include "cublas_common.h"
+#include "gemm_autotune.cuh"
 // GELU can be either fused (cublasLt) or non-fused (gelu.h)
 #include "gelu.cuh"
 
@@ -127,7 +128,7 @@ void matmul_cublaslt(floatX* d, const floatX* a, const floatX* b, const floatX* 
 
     int returnedResults = 0;
     cublasLtMatmulPreference_t preference;
-    cublasLtMatmulHeuristicResult_t heuristic;
+    cublasLtMatmulHeuristicResult_t heuristic = {};
 
     cublasOperation_t opNoTranspose = CUBLAS_OP_N;
     cublasOperation_t opTranspose = CUBLAS_OP_T;
@@ -202,20 +203,23 @@ void matmul_cublaslt(floatX* d, const floatX* a, const floatX* b, const floatX* 
     cublasCheck(cublasLtMatmulDescSetAttribute(operationDesc, CUBLASLT_MATMUL_DESC_SCALE_TYPE, &scale_type, sizeof(scale_type)));
 
     // find a suitable algorithm (cached internally so shouldn't take much CPU time in practice)
-    cublasLtMatmulAlgoGetHeuristic(cublaslt_handle, operationDesc, ALayout, BLayout, CLayout, DLayout,
-                                   preference, 1, &heuristic, &returnedResults);
+    cublasCheck(cublasLtMatmulAlgoGetHeuristic(cublaslt_handle, operationDesc, ALayout, BLayout, CLayout, DLayout,
+                                   preference, 1, &heuristic, &returnedResults));
     if (returnedResults == 0) {
         printf("No cuBLASLt algorithm: m: %d, n: %d, k: %d, bias: %d\n", n, m, k, has_bias);
         exit(EXIT_FAILURE);
     }
 
-    // set whether to accumulate (i.e. D += C) or not - note this isn't considered in algorithm selection (?!)
+    // D = alpha * op(A) * op(B) + beta * D; tuning distinguishes beta=0 and beta=1.
     const float alpha = 1.0f, beta = accumulate ? 1.0f : 0.0f;
+    const auto choice = gemm_select_algorithm(operationDesc, ALayout, BLayout, CLayout, DLayout,
+        a, b, d, bias, m, n, k, transA, transB, accumulate, backward,
+        batch_count, pre_gelu, stream, heuristic);
 
     // call the matmul
     cublasCheck(cublasLtMatmul(cublaslt_handle, operationDesc,
                                &alpha, a, ALayout, b, BLayout, &beta, d, CLayout, d, DLayout,
-                               &heuristic.algo, cublaslt_workspace, cublaslt_workspace_size, stream));
+                               &choice.algo, cublaslt_workspace, choice.workspace, stream));
 
     // cleanups
     cublasCheck(cublasLtMatmulPreferenceDestroy(preference));

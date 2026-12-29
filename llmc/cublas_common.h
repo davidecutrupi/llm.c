@@ -24,8 +24,12 @@ cuBLAS related utils
 // ----------------------------------------------------------------------------
 // cuBLAS globals for workspace, handle, settings
 
-// Hardcoding workspace to 32MiB but only Hopper needs 32 (for others 4 is OK)
-const size_t cublaslt_workspace_size = 32 * 1024 * 1024;
+// Same budget for baseline and autotuned builds; tuning never allocates extra workspace.
+#ifndef LLMC_CUBLASLT_WORKSPACE_MB
+#define LLMC_CUBLASLT_WORKSPACE_MB 32
+#endif
+static_assert(LLMC_CUBLASLT_WORKSPACE_MB > 0, "Workspace must be positive");
+const size_t cublaslt_workspace_size = (size_t)LLMC_CUBLASLT_WORKSPACE_MB * 1024 * 1024;
 void* cublaslt_workspace = NULL;
 cublasComputeType_t cublas_compute = CUBLAS_COMPUTE_32F;
 cublasLtHandle_t cublaslt_handle;
