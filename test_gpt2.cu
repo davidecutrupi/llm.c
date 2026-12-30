@@ -119,9 +119,18 @@ int main(int argc, char *argv[]) {
         if (!(strlen(argv[i]) == 2 || strlen(argv[i]) == 3)) { exit(EXIT_FAILURE); } // must be -x[y] (one dash, one or two letters)
         if (argv[i][0] != '-') { exit(EXIT_FAILURE); } // must start with dash
         if (argv[i][1] == 'w') { model.use_master_weights = atoi(argv[i+1]); }
-        else if (argv[i][1] == 'r') { model.recompute = atoi(argv[i+1]); }
-        else if (argv[i][1] == 'g' && argv[i][2] == 'e') { model.gelu_fusion = atoi(argv[i+1]); }
+        else if (!strcmp(argv[i], "-r") || !strcmp(argv[i], "-ge")) {
+            if (strlen(argv[i+1]) != 1 || argv[i+1][0] < '0' || argv[i+1][0] > '2') {
+                fprintf(stderr, "%s expects 0, 1 or 2\n", argv[i]);
+                return EXIT_FAILURE;
+            }
+            if (!strcmp(argv[i], "-r")) model.recompute = argv[i+1][0] - '0';
+            else model.gelu_fusion = argv[i+1][0] - '0';
+        }
+        else { fprintf(stderr, "Unknown option: %s\n", argv[i]); return EXIT_FAILURE; }
     }
+    printf("TEST_CONFIG GEMM_AUTOTUNE=%d P05=%d GELU_FUSION=%d RECOMPUTE=%d precision=%d\n",
+           LLMC_GEMM_AUTOTUNE, LLMC_LAYERNORM_P05, model.gelu_fusion, model.recompute, (int)PRECISION_MODE);
 
     // load additional information that we will use for debugging and error checking
     FILE *state_file = fopenCheck("gpt2_124M_debug_state.bin", "rb");

@@ -257,7 +257,7 @@ else
 endif
 
 # PHONY means these targets will always be executed
-.PHONY: all train_gpt2 test_gpt2 train_gpt2cu test_gpt2cu train_gpt2fp32cu test_gpt2fp32cu profile_gpt2cu layernorm_p05 test_matmul_autotune
+.PHONY: all train_gpt2 test_gpt2 train_gpt2cu test_gpt2cu train_gpt2fp32cu test_gpt2fp32cu profile_gpt2cu layernorm_p05 test_matmul_autotune test_gelu_fusion
 
 # Add targets
 TARGETS = train_gpt2 test_gpt2
@@ -305,7 +305,10 @@ layernorm_p05: dev/cuda/layernorm_p05.cu
 test_matmul_autotune: dev/cuda/test_matmul_autotune.cu
 	$(NVCC) $(NVCC_FLAGS) $(PFLAGS) -lineinfo $< -lcublas -lcublasLt -o $@
 
+test_gelu_fusion: dev/cuda/test_gelu_fusion.cu
+	$(NVCC) $(NVCC_FLAGS) $(PFLAGS) -lineinfo $< -lcublas -lcublasLt -o $@
+
 clean:
 	$(REMOVE_FILES) $(TARGETS)
-	$(REMOVE_FILES) layernorm_p05 profile_gpt2cu test_matmul_autotune
+	$(REMOVE_FILES) layernorm_p05 profile_gpt2cu test_matmul_autotune test_gelu_fusion
 	$(REMOVE_BUILD_OBJECT_FILES)
