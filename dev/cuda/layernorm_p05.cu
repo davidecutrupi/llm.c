@@ -128,6 +128,10 @@ int main() {
     cudaCheck(cudaGetDeviceProperties(&deviceProp, 0));
     printf("GPU=%s SM=%d.%d P05=%d precision=%d\n", deviceProp.name,
            deviceProp.major, deviceProp.minor, LLMC_LAYERNORM_P05, (int)PRECISION_MODE);
+    const int register_threads = layernorm_register_threads(deviceProp.major, deviceProp.minor);
+    printf("REGISTER_LAYERNORM supported_arch=%d enabled=%d threads=%d channels=768,1024\n",
+           register_threads != 0, LLMC_LAYERNORM_P05 && register_threads != 0,
+           LLMC_LAYERNORM_P05 ? register_threads : 0);
     // 512 checks the unchanged generic path without requiring opt-in shared memory.
     for (int C : {512, 768, 1024}) {
         for (int N : {1, 7, 8, 9, 257}) {

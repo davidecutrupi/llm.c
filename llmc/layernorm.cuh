@@ -492,19 +492,24 @@ __global__ void layernorm_forward_register_kernel(floatX* out, floatX* residual,
     }
 }
 
+// Candidate launch policies. Ada uses four rows per block for finer scheduling granularity.
+// Keep unsupported architectures on the fallback.
+static constexpr int layernorm_register_threads(int major, int minor) {
+    if (major == 7 && minor == 5) return 128;  // Turing, including T4
+    if (major == 8 && minor == 0) return 256;  // Ampere A100
+    if (major == 8 && minor == 9) return 128;  // Ada, including L4
+    return 0;
+}
+
 template<bool Fused>
 bool layernorm_try_register_forward(floatX* out, floatX* residual, float* mean, float* rstd,
         const floatX* inp, const floatX* inp2, const floatX* weight, const floatX* bias,
         int N, int C, cudaStream_t stream) {
 #if LLMC_LAYERNORM_P05
-    // Restrict the initial policy to the target architectures. These are candidate
-    // configurations, not an assertion of a measured speedup on every shape.
-    const bool turing = deviceProp.major == 7 && deviceProp.minor == 5;
-    const bool ampere = deviceProp.major == 8 && deviceProp.minor == 0;
-    if (!(turing || ampere) || (C != 768 && C != 1024)) return false;
+    const int threads = layernorm_register_threads(deviceProp.major, deviceProp.minor);
+    if (threads == 0 || (C != 768 && C != 1024)) return false;
     if (((uintptr_t)out | (uintptr_t)inp | (uintptr_t)weight | (uintptr_t)bias |
          (uintptr_t)residual | (uintptr_t)inp2) % 16 != 0) return false;
-    const int threads = turing ? 128 : 256;
     const int blocks = CEIL_DIV(N, threads / WARP_SIZE);
     if (C == 768) {
         layernorm_forward_register_kernel<768, Fused><<<blocks, threads, 0, stream>>>(
